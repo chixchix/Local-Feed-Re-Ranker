@@ -1,6 +1,7 @@
 import os
 import json
 import torch
+import random 
 import numpy as np
 from sentence_transformers import SentenceTransformer, util
 
@@ -183,9 +184,9 @@ def evaluate_feed(feed, query_words, vocab_cache=None):
         "avg_relevance": avg_relevance,
     }
 
-
 if __name__ == "__main__":
-    ACTIVE_DATASET = "allsides"  # "tweet_eval", "allsides", "youtube", or "debater"
+    ACTIVE_DATASET = "youtube"  # "tweet_eval", "allsides", "youtube", or "debater"
+    POOL_SIZE = 250              # Number of random candidate posts sampled per run
 
     DATASET_CONFIG = {
         "tweet_eval": {
@@ -214,23 +215,27 @@ if __name__ == "__main__":
         print(f"Error: Could not find {current_config['file']}.")
         exit()
 
-    # Load or create the embedding cache for this dataset ONCE before the loop
+    # Load or create the embedding cache for the full dataset ONCE
     cache_file = f"{ACTIVE_DATASET}_vocab_cache.pt"
     vocab_cache = get_or_create_vocab_cache(database, query_words, cache_path=cache_file)
 
+    # Randomly sample a fresh candidate pool for this run!
+    candidate_pool = random.sample(database, k=min(POOL_SIZE, len(database)))
+
     print("=" * 80)
     print(f"EVALUATING WORD-LEVEL TRADE-OFF SURFACE ON {ACTIVE_DATASET.upper()} DATASET")
+    print(f"Random Candidate Pool Size: {len(candidate_pool)} / {len(database)}")
     print(f"Query words used: {query_words}")
     print("=" * 80 + "\n")
 
     FIXED_LAMBDA_TOPIC = 0.3
-    lambda_stance_range = [0.0,0.2, 0.3,0.4,0.5,0.6, 0.7,0.8,0.9, 1.0]
+    lambda_stance_range = [0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
     print(f"--- [ FIXED TOPIC DIVERSITY WEIGHT (Lambda Topic): {FIXED_LAMBDA_TOPIC} ] ---\n")
 
     for l_stance in lambda_stance_range:
         feed = submodular_rerank(
-            database,
+            candidate_pool,
             query_words,
             lambda_stance=l_stance,
             lambda_topic=FIXED_LAMBDA_TOPIC,
