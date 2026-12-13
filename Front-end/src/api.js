@@ -1,10 +1,14 @@
-// FastAPI backend URL on port 8000 to fetch data from backend
-const API_URL = 'http://127.0.0.1:8000';
+// Vite proxies development requests so the browser stays on its own origin.
+const API_URL = import.meta.env.DEV ? '' : 'http://127.0.0.1:8000';
 
 // Fetches posts from backend based on the feed mode and what the diversity weight is set to
-export async function fetchFeed(mode, weight = 0.5) {
+const sessionId = crypto.randomUUID();
+
+export async function fetchFeed(mode, weight = 0.5, dataset = 'debater') {
   const params = new URLSearchParams({
     mode,
+    dataset,
+    session_id: sessionId,
     weight: String(weight),
   });
 
