@@ -188,24 +188,7 @@ if __name__ == "__main__":
     ACTIVE_DATASET = "youtube"  # "tweet_eval", "allsides", "youtube", or "debater"
     POOL_SIZE = 250              # Number of random candidate posts sampled per run
 
-    DATASET_CONFIG = {
-        "tweet_eval": {
-            "file": "tweet_eval_mock.json",
-            "query_words": ["climate", "warming", "abortion", "rights", "feminism"],
-        },
-        "allsides": {
-            "file": "allsides_mock.json",
-            "query_words": ["election", "policy", "government", "president", "vote"],
-        },
-        "youtube": {
-            "file": "youtube_mock.json",
-            "query_words": ["hate", "love", "worst", "best", "terrible", "amazing", "fail", "win"],
-        },
-        "debater": {
-            "file": "debater_mock.json",
-            "query_words": ["assisted", "suicide", "health", "moral", "rights", "ethics"],
-        },
-    }
+    from dataset_config import DATASET_CONFIG
 
     current_config = DATASET_CONFIG[ACTIVE_DATASET]
     try:
