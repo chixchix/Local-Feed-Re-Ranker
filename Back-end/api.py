@@ -1,20 +1,21 @@
+import hashlib
+import json
+import random
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
+from typing import Literal
+from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from functools import lru_cache
-
+from dataset_config import DATASET_CONFIG
 from reranker_double import (
-    load_database,
-    submodular_rerank,
-    get_or_create_vocab_cache,
+    evaluate_feed, get_or_create_vocab_cache, load_database, submodular_rerank,
 )
 
-# Creates FastAPI app to allow requests from the front-end
 app = FastAPI()
-
-# Allows the frontend to make requests to the backend , the origins are the local servers
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -23,86 +24,51 @@ app.add_middleware(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-
-# Takes the debater_mock dataset file and uses query words to rank posts based on the stance and topic_diversity , // testing
-DATA_FILE = BASE_DIR / "debater_mock.json"
-QUERY_WORDS = [
-    "assisted", "suicide", "health",
-    "moral", "rights", "ethics"
-]
-
-# Loads the candidate posts from the dataset
-## If the file cannot be found after the dataset is loaded, it will return an error
-def get_candidates():
-    try:
-        return load_database(str(DATA_FILE))
-    except FileNotFoundError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Dataset not found: {DATA_FILE.name}"
-        ) from exc
-
-# Helper function that builds a diverse candidate pool from opposing stances
-# Selects 15 posts from each of the opposing stances
-def get_diverse_candidates():
-    all_posts = get_candidates()
-
-    left_posts = [
-        post for post in all_posts
-        if float(post["stance"]) == -1.0
-    ][:15]
-
-    right_posts = [
-        post for post in all_posts
-        if float(post["stance"]) == 1.0
-    ][:15]
-
-    return left_posts + right_posts
+resource_locks = {name: Lock() for name in DATASET_CONFIG}
 
 
-# Load and keep the candidate pool and embeddings in memory
-@lru_cache(maxsize=1)
-def get_balanced_resources():
-    candidates = get_diverse_candidates()
-
-    cache_path = BASE_DIR / "debater_vocab_cache.pt"
-
-    vocab_cache = get_or_create_vocab_cache(
-        candidates,
-        QUERY_WORDS,
-        cache_path=str(cache_path),
+@lru_cache(maxsize=4)
+def dataset_resources(dataset):
+    config = DATASET_CONFIG[dataset]
+    records = load_database(BASE_DIR / config["file"])
+    words = config["query_words"]
+    vocab = get_or_create_vocab_cache(
+        records, words, cache_path=str(BASE_DIR / f"{dataset}_vocab_cache.pt")
     )
+    return records, vocab
 
-    return candidates, vocab_cache
 
-# API ENDPOINT
-## Returns the standard feed or balanced feed based on the selected mode
+@lru_cache(maxsize=256)
+def session_pool(dataset, session_id):
+    records, _ = dataset_resources(dataset)
+    # Reproduce the session even after eviction, without storing mutable RNG state.
+    rng = random.Random(f"{dataset}:{session_id}")
+    pool = rng.sample(records, min(250, len(records)))
+    ids = json.dumps([post["id"] for post in pool]).encode()
+    return pool, hashlib.sha256(ids).hexdigest()
+
+
 @app.get("/feed")
 def get_feed(
-    mode: str = "standard",
-    weight: float = Query(default=0.5, ge=0.0, le=1.0),
+    dataset: Literal["debater", "allsides", "tweet_eval", "youtube"] = "debater",
+    mode: Literal["standard", "balanced"] = "standard",
+    weight: float = Query(default=0.5, ge=0, le=1),
+    session_id: UUID | None = None,
 ):
-    if mode not in ("standard", "balanced"):
-        raise HTTPException(
-            status_code=400,
-            detail="Mode must be standard or balanced"
-        )
-
-    # Temporary small candidate pool for initial integration
-
-    if mode == "balanced":
-        candidates, vocab_cache = get_balanced_resources()
-
-        posts = submodular_rerank(
-            candidates,
-            QUERY_WORDS,
-            lambda_stance=weight,
-            lambda_topic=0.3,
-            k=10,
-            vocab_cache=vocab_cache,
-        )
-    else:
-        candidates = get_candidates()[:10]
-        posts = candidates
-
-    return {"posts": posts}
+    session_id = session_id or uuid4()
+    # Serialize cold loads per dataset, not ranking requests.
+    with resource_locks[dataset]:
+        _, vocab = dataset_resources(dataset)
+        pool, pool_id = session_pool(dataset, session_id)
+    words = DATASET_CONFIG[dataset]["query_words"]
+    balanced = mode == "balanced"
+    posts = submodular_rerank(
+        pool, words, lambda_stance=weight if balanced else 0.0,
+        lambda_topic=0.3 if balanced else 0.0, k=10, vocab_cache=vocab,
+    )
+    metrics = evaluate_feed(posts, words, vocab_cache=vocab)
+    metrics["unique_topics"] = len({str(post["topic"]).lower() for post in posts})
+    return {
+        "dataset": dataset, "session_id": session_id, "pool_id": pool_id,
+        "candidate_count": len(pool), "posts": posts, "metrics": metrics,
+    }
