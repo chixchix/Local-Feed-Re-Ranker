@@ -58,7 +58,7 @@ export function DiversityDial({
     <div className={cn('flex flex-col gap-3 transition-opacity', disabled && 'opacity-50')}>
       <div className="flex items-baseline justify-between gap-4">
         <label id={labelId} className="text-sm font-medium">
-          {sentiment ? 'Sentiment diversity' : 'Diversity Weight'}
+          Diversity Weight
         </label>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {diversity.toFixed(2)}

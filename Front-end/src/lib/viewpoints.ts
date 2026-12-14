@@ -20,7 +20,7 @@ export const datasets = [
     labels: [
     [-1, 'Against the proposition'], [1, 'In favor of the proposition'],
   ] },
-  { id: 'tweet_eval', tab: 'Social Posts', source: 'TweetEval',
+  { id: 'tweet_eval', tab: 'Tweets', source: 'TweetEval',
     description: 'Explore different stances expressed toward specific topics.',
     labels: [
     [-1, 'Against the topic'], [0, 'Neutral'], [1, 'In favor of the topic'],
